@@ -25,10 +25,22 @@ public final class ClientLauncher {
         initiator.connect();
 
         waitForLogon(initiator);
+
+        // Full order lifecycle against the (simulated) brokerage:
+        // place a resting limit order, query it, amend it, then cancel it.
         initiator.sendOrder("CLORD-1", "AAPL", '1', 100, 99.5);
+        Thread.sleep(500);
+        initiator.sendStatusRequest("CLORD-1", "AAPL", '1');
+        Thread.sleep(500);
+        initiator.sendCancelReplace("CLORD-1", "CLORD-2", "AAPL", '1', 150, 99.75);
+        Thread.sleep(500);
+        initiator.sendCancel("CLORD-2", "CLORD-3", "AAPL", '1');
+        Thread.sleep(500);
+        // Cancel again to show an OrderCancelReject (already canceled).
+        initiator.sendCancel("CLORD-2", "CLORD-4", "AAPL", '1');
 
         // Idle long enough for at least one heartbeat exchange in each direction.
-        Thread.sleep(8000);
+        Thread.sleep(7000);
 
         initiator.logout();
         Thread.sleep(500);

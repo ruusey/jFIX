@@ -9,11 +9,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.jfix.core.FixCodec;
 import com.jfix.core.FixFrameBuffer;
 import com.jfix.core.FixMessage;
+import com.jfix.message.BusinessMessageRejectMessage;
 import com.jfix.message.ExecutionReportMessage;
 import com.jfix.message.HeartbeatMessage;
 import com.jfix.message.LogonMessage;
 import com.jfix.message.LogoutMessage;
 import com.jfix.message.NewOrderSingleMessage;
+import com.jfix.message.OrderCancelRejectMessage;
+import com.jfix.message.OrderCancelReplaceRequestMessage;
+import com.jfix.message.OrderCancelRequestMessage;
+import com.jfix.message.OrderStatusRequestMessage;
 import com.jfix.message.TestRequestMessage;
 import com.jfix.protocol.Fix;
 
@@ -81,7 +86,40 @@ public class FixInitiator {
         order.setOrderQty(qty);
         order.setOrdType('2');
         order.setPrice(price);
+        order.setTransactTime(Fix.now());
         this.send(order);
+    }
+
+    public void sendCancelReplace(String origClOrdId, String clOrdId, String symbol, char side, double qty,
+            double price) {
+        final OrderCancelReplaceRequestMessage replace = new OrderCancelReplaceRequestMessage();
+        replace.setOrigClOrdId(origClOrdId);
+        replace.setClOrdId(clOrdId);
+        replace.setSymbol(symbol);
+        replace.setSide(side);
+        replace.setOrderQty(qty);
+        replace.setOrdType('2');
+        replace.setPrice(price);
+        replace.setTransactTime(Fix.now());
+        this.send(replace);
+    }
+
+    public void sendCancel(String origClOrdId, String clOrdId, String symbol, char side) {
+        final OrderCancelRequestMessage cancel = new OrderCancelRequestMessage();
+        cancel.setOrigClOrdId(origClOrdId);
+        cancel.setClOrdId(clOrdId);
+        cancel.setSymbol(symbol);
+        cancel.setSide(side);
+        cancel.setTransactTime(Fix.now());
+        this.send(cancel);
+    }
+
+    public void sendStatusRequest(String clOrdId, String symbol, char side) {
+        final OrderStatusRequestMessage status = new OrderStatusRequestMessage();
+        status.setClOrdId(clOrdId);
+        status.setSymbol(symbol);
+        status.setSide(side);
+        this.send(status);
     }
 
     public void logout() {
@@ -163,9 +201,15 @@ public class FixInitiator {
             heartbeat.setTestReqId(test.getTestReqId());
             this.send(heartbeat);
         } else if (message instanceof ExecutionReportMessage report) {
-            log.info("[CLIENT] ExecutionReport: order {} execType={} ordStatus={} cumQty={} avgPx={}",
-                    report.getOrderId(), report.getExecType(), report.getOrdStatus(), report.getCumQty(),
-                    report.getAvgPx());
+            log.info("[CLIENT] ExecutionReport: order {} clOrdId={} execType={} ordStatus={} cumQty={} leavesQty={} avgPx={}",
+                    report.getOrderId(), report.getClOrdId(), report.getExecType(), report.getOrdStatus(),
+                    report.getCumQty(), report.getLeavesQty(), report.getAvgPx());
+        } else if (message instanceof OrderCancelRejectMessage reject) {
+            log.info("[CLIENT] OrderCancelReject: clOrdId={} respTo={} text={}", reject.getClOrdId(),
+                    reject.getCxlRejResponseTo(), reject.getText());
+        } else if (message instanceof BusinessMessageRejectMessage reject) {
+            log.info("[CLIENT] BusinessMessageReject: refMsgType={} reason={} text={}", reject.getRefMsgType(),
+                    reject.getBusinessRejectReason(), reject.getText());
         } else if (message instanceof LogoutMessage) {
             log.info("[CLIENT] Logout acknowledged — closing");
             this.loggedOn = false;

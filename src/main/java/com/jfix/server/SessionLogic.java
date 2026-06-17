@@ -5,7 +5,9 @@ import com.jfix.core.FixMessage;
 import com.jfix.message.HeartbeatMessage;
 import com.jfix.message.LogonMessage;
 import com.jfix.message.LogoutMessage;
+import com.jfix.message.RejectMessage;
 import com.jfix.message.ResendRequestMessage;
+import com.jfix.message.SequenceResetMessage;
 import com.jfix.message.TestRequestMessage;
 
 import lombok.extern.slf4j.Slf4j;
@@ -63,6 +65,20 @@ public final class SessionLogic {
         final ResendRequestMessage resend = (ResendRequestMessage) message;
         log.warn("[FIX] Counterparty requested resend {}..{} — no message store in this demo",
                 resend.getBeginSeqNo(), resend.getEndSeqNo());
+    }
+
+    @FixHandler(SequenceResetMessage.class)
+    public static void onSequenceReset(FixEngine engine, FixMessage message) {
+        // The expected-sequence jump already happened in the engine; this is just
+        // the business-level acknowledgement hook.
+        final SequenceResetMessage reset = (SequenceResetMessage) message;
+        log.info("[FIX] SequenceReset processed: newSeqNo={} gapFill={}", reset.getNewSeqNo(), reset.isGapFill());
+    }
+
+    @FixHandler(RejectMessage.class)
+    public static void onReject(FixEngine engine, FixMessage message) {
+        final RejectMessage reject = (RejectMessage) message;
+        log.warn("[FIX] Session-level Reject for refSeqNum {}: {}", reject.getRefSeqNum(), reject.getText());
     }
 
     @FixHandler(LogoutMessage.class)

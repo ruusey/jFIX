@@ -9,14 +9,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.jfix.brokerage.BrokerageGateway;
+import com.jfix.brokerage.SimulatedBrokerageGateway;
 import com.jfix.core.FixCodec;
 import com.jfix.core.FixHandler;
 import com.jfix.core.FixMessage;
 import com.jfix.core.FixMessageRegistry;
+import com.jfix.message.BusinessMessageRejectMessage;
 import com.jfix.message.HeartbeatMessage;
 import com.jfix.message.LogonMessage;
 import com.jfix.message.LogoutMessage;
 import com.jfix.message.ResendRequestMessage;
+import com.jfix.message.SequenceResetMessage;
 import com.jfix.message.TestRequestMessage;
 import com.jfix.protocol.Fix;
 import com.jfix.util.TimedWorkerThread;
@@ -46,10 +50,15 @@ public class FixEngine {
     private final FixNioServer server;
     private final Map<String, MethodHandle> handlersByMsgType = new HashMap<>();
     private final List<TimedWorkerThread> workers = new ArrayList<>();
+    private BrokerageGateway brokerage = new SimulatedBrokerageGateway();
     private volatile boolean shutdown = false;
 
     public FixEngine(FixNioServer server) {
         this.server = server;
+    }
+
+    public void setBrokerage(BrokerageGateway brokerage) {
+        this.brokerage = brokerage;
     }
 
     public void start() {
@@ -110,6 +119,18 @@ public class FixEngine {
             return;
         }
 
+        // SequenceReset is processed out-of-band: it deliberately jumps the
+        // expected inbound sequence rather than being checked against it.
+        if (message instanceof SequenceResetMessage reset) {
+            if (reset.getNewSeqNo() > session.getExpectedIncomingSeqNum()) {
+                log.warn("[FIX] SequenceReset from {} — expected inbound seq now {}", session.getClientKey(),
+                        reset.getNewSeqNo());
+                session.setExpectedIncomingSeqNum(reset.getNewSeqNo());
+            }
+            this.dispatch(session, message);
+            return;
+        }
+
         final int expected = session.getExpectedIncomingSeqNum();
         final int seq = message.getMsgSeqNum();
         if (seq < expected) {
@@ -139,6 +160,14 @@ public class FixEngine {
         final MethodHandle handler = this.handlersByMsgType.get(message.getMsgType());
         if (handler == null) {
             log.warn("[FIX] No handler for MsgType {} from {}", message.getMsgType(), session.getClientKey());
+            if (session.isLoggedOn()) {
+                final BusinessMessageRejectMessage reject = new BusinessMessageRejectMessage();
+                reject.setRefSeqNum(message.getMsgSeqNum());
+                reject.setRefMsgType(message.getMsgType());
+                reject.setBusinessRejectReason(3); // 3 = unsupported message type
+                reject.setText("Unsupported message type " + message.getMsgType());
+                this.send(session, reject);
+            }
             return;
         }
         try {

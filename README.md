@@ -7,11 +7,51 @@ best-effort game protocol deliberately omits.
 
 ## What it does
 
-A server (acceptor) accepts TCP connections, runs a FIX session (Logon →
-Heartbeat keepalive → Logout) with per-direction sequence numbers, and answers a
-`NewOrderSingle` with two `ExecutionReport`s (ack, then fill). A client
-(initiator) logs on, fires one order, heartbeats, and logs out — over the same
-codec.
+A server (acceptor) accepts TCP (and WebSocket) connections, runs a FIX session
+(Logon → Heartbeat keepalive → Logout) with per-direction sequence numbers, and
+processes the full order-management lifecycle — NewOrderSingle, OrderStatusRequest,
+OrderCancelReplaceRequest, OrderCancelRequest — routing each through a pluggable
+`BrokerageGateway` and translating the broker's responses back into
+ExecutionReport / OrderCancelReject. The demo initiator places a resting limit
+order, queries it, amends it, cancels it, then tries an invalid cancel (which
+comes back as an OrderCancelReject).
+
+## Messages implemented
+
+**Session layer:** Logon (A), Logout (5), Heartbeat (0), TestRequest (1),
+ResendRequest (2), Reject (3), SequenceReset (4).
+
+**Application (order management):** NewOrderSingle (D), ExecutionReport (8),
+OrderCancelRequest (F), OrderCancelReplaceRequest (G), OrderCancelReject (9),
+OrderStatusRequest (H), BusinessMessageReject (j).
+
+Not implemented: market data, quotes, allocations, lists, security/trading-session
+definition — these need repeating-group support in the codec (see below). Ask and
+they can be added.
+
+## Brokerage dispatch
+
+The point of the order layer is the seam in `com.jfix.brokerage`. A handler
+decodes a FIX message into a broker-neutral `BrokerOrder`, calls the
+`BrokerageGateway`, and turns the returned `BrokerEvent`s back into FIX:
+
+```
+FIX NewOrderSingle ─▶ OrderLogic ─▶ BrokerageGateway.placeOrder() ─▶ broker
+                          ◀── BrokerEvent(ACK/FILL/…) ── translated to ── ExecutionReport ─▶ client
+```
+
+- `SimulatedBrokerageGateway` (default) — in-memory order book; limit orders rest,
+  market orders fill immediately.
+- `RestBrokerageGateway` — maps order intents onto a REST broker API
+  (Alpaca/IBKR/Tradier-style) with `java.net.http.HttpClient`. Runs in `dryRun`
+  mode by default (builds + logs the request without sending). To route real
+  orders: `engine.setBrokerage(new RestBrokerageGateway(baseUrl, apiKey, false))`
+  and fill in `toBrokerEvents(...)` for your broker's JSON.
+
+Real venues ack over HTTP but report fills asynchronously (webhook/stream), so a
+production gateway returns the ack here and feeds later fills back through the
+engine as unsolicited ExecutionReports — the translation in `OrderLogic` is the
+same either way.
 
 ## How it maps to the OpenRealm SDK
 
@@ -56,22 +96,28 @@ like the `@FixHandler` methods here.
 ```sh
 mvn -DskipTests package
 
-# terminal 1 — start the acceptor (TCP 9876, WebSocket 9877)
+# terminal 1 — start the acceptor (TCP 9999, WebSocket 10000)
 java -jar target/jfix.jar
 
-# terminal 2 — run the demo initiator against it
+# terminal 2 — run the demo initiator (TCP); walks the full order lifecycle
 java -cp target/jfix.jar com.jfix.client.ClientLauncher
+
+# or the WebSocket initiator
+java -cp target/jfix.jar com.jfix.client.WebSocketClientLauncher
 ```
 
-You'll see the Logon handshake, the order, two ExecutionReports, heartbeats in
-both directions, periodic `STATS` lines, then Logout. Raw frames are logged with
-the SOH delimiter shown as `|`, e.g. `8=FIX.4.2|9=...|35=D|...|10=NNN|`.
+You'll see the Logon handshake, the order lifecycle (New → Status → Replaced →
+Canceled → Cancel-Reject), heartbeats both directions, periodic `STATS` lines,
+then Logout. Raw frames are logged with the SOH delimiter shown as `|`, e.g.
+`8=FIX.4.2|9=...|35=D|...|10=NNN|`.
 
-The acceptor also opens a WebSocket port (default 9877) that registers each
+The acceptor also opens a WebSocket port (TCP port + 1) that registers each
 browser connection as a `FixWebSocketSession` and feeds its frames through the
-exact same `FixCodec` + `FixEngine` path as TCP. The bundled demo client uses
-TCP; the WebSocket bridge is wired and started but not exercised by a client in
-this repo.
+exact same `FixCodec` + `FixEngine` path as TCP.
+
+> Port note: the default TCP port is set in `ServerLauncher.DEFAULT_PORT`. Pass a
+> different one as the first arg (`java -jar target/jfix.jar 9900`) if it's taken;
+> the WebSocket port is always TCP + 1.
 
 ## IDE import
 
@@ -84,7 +130,8 @@ resolve the generated getters/setters.
 
 - `com.jfix.protocol` — wire constants, tags, MsgTypes
 - `com.jfix.core` — annotations, codec, registry, framing, message base
-- `com.jfix.message` — the 8 message types
+- `com.jfix.message` — the FIX message types (session + order management)
 - `com.jfix.server` — NIO + WebSocket acceptors, session, engine, handlers
-- `com.jfix.client` — demo initiator
+- `com.jfix.brokerage` — gateway seam + simulated and REST implementations
+- `com.jfix.client` — demo TCP + WebSocket initiators
 - `com.jfix.util` — worker-thread utilities

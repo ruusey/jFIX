@@ -10,7 +10,7 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 public final class ServerLauncher {
-    public static final int DEFAULT_PORT = 9876;
+    public static final int DEFAULT_PORT = 9999;
     public static final String SERVER_COMP_ID = "JFIX_SERVER";
 
     private ServerLauncher() {
